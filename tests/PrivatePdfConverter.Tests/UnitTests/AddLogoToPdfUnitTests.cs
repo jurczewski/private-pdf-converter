@@ -1,6 +1,5 @@
-using iText.IO.Image;
-using iText.Kernel.Pdf;
-using iText.Layout.Element;
+using Awazira.Pdf.Document;
+using Awazira.Pdf.Imaging;
 using PrivatePdfConverter.Commands;
 
 namespace PrivatePdfConverter.Tests.UnitTests;
@@ -16,13 +15,12 @@ public sealed class AddLogoToPdfUnitTests
     {
         // Arrange
         var filename = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid()}.pdf");
-        using (var pdfDoc = new PdfDocument(new PdfWriter(filename)))
+        using (var pdfDoc = PdfDocument.Create())
         {
-            var document = new iText.Layout.Document(pdfDoc);
-            document.Add(new Paragraph("This is a sample PDF."));
-            var logo = new Image(ImageDataFactory.Create("../../../../../assets/logo.jpeg"));
+            pdfDoc.Pages.Add(PdfPageSize.A4);
+            var logo = PdfImages.Load(File.ReadAllBytes("../../../../../assets/logo.jpeg"));
             // Act
-            var (x, y) = AddLogoToPdf.CalculatePosition(pdfDoc, position, logo);
+            var (x, y) = AddLogoToPdf.CalculatePosition(pdfDoc.Pages[0].MediaBox, position, logo.Width, logo.Height);
 
             // Assert
             switch (position)

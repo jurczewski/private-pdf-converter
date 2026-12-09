@@ -1,5 +1,6 @@
-﻿using System.Text;
-using iText.Kernel.Pdf;
+﻿using Awazira.Pdf.Document;
+using Awazira.Pdf.Security;
+using Awazira.Pdf.Writing;
 using PrivatePdfConverter.Services;
 using Serilog;
 
@@ -26,18 +27,18 @@ public static class EncryptPdf
 
     private static void EncryptPdfFile(string sourcePath, string password, string exportFullPath)
     {
-        var passwordBytes = Encoding.Default.GetBytes(password);
+        using var pdfDocument = PdfDocument.Open(sourcePath);
 
-        using var pdfReader = new PdfReader(sourcePath);
-        var writerProperties = new WriterProperties()
-            .SetStandardEncryption(
-                passwordBytes,
-                passwordBytes,
-                EncryptionConstants.ALLOW_PRINTING,
-                EncryptionConstants.ENCRYPTION_AES_128);
-        using var pdfWriter = new PdfWriter(new FileStream(exportFullPath, FileMode.Create), writerProperties);
-        using var pdfDocument = new PdfDocument(pdfReader, pdfWriter);
+        // The password opens the file with printing allowed. The owner password is random and never
+        // shown, so the printing-only restriction cannot be lifted with the user password.
+        var encryption = PdfEncryption.Aes256(
+            userPassword: password,
+            ownerPassword: null,
+            permissions: PdfPermissions.Print | PdfPermissions.PrintHighQuality);
 
-        pdfDocument.Close();
+        pdfDocument.Save(exportFullPath, new PdfDocumentSaveOptions
+        {
+            File = new PdfSaveOptions { Encryption = encryption }
+        });
     }
 }

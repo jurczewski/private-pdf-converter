@@ -1,5 +1,7 @@
 ﻿using ImageMagick;
-using iText.Kernel.Pdf;
+using Awazira.Pdf;
+using Awazira.Pdf.Extract;
+using Awazira.Pdf.Layout;
 
 namespace PrivatePdfConverter.Tests.IntegrationTests.Commands;
 
@@ -30,14 +32,9 @@ public sealed class AddLogoToPdfIntegrationTests
             result.ExitCode.Should().Be(0, $"stderr: {result.StandardError}\nstdout: {result.StandardOutput}");
             File.Exists(outputPdfPath).Should().BeTrue();
 
-            using var reader = new PdfReader(outputPdfPath);
-            using var pdf = new PdfDocument(reader);
-            var xObject = pdf.GetPage(1)
-                .GetPdfObject()
-                .GetAsDictionary(PdfName.Resources)
-                ?.GetAsDictionary(PdfName.XObject)
-                ?.GetAsStream(new PdfName("Im1"));
-            xObject.Should().NotBeNull("because the logo should be embedded even when scale and opacity are specified");
+            using var pdf = PdfFile.Open(outputPdfPath);
+            var images = new PdfExtractor(pdf).GetPage(0).Images;
+            images.Should().NotBeEmpty("because the logo should be embedded even when scale and opacity are specified");
         }
         finally
         {
@@ -70,14 +67,9 @@ public sealed class AddLogoToPdfIntegrationTests
             result.ExitCode.Should().Be(0, $"stderr: {result.StandardError}\nstdout: {result.StandardOutput}");
             File.Exists(outputPdfPath).Should().BeTrue();
 
-            using var reader = new PdfReader(outputPdfPath);
-            using var pdf = new PdfDocument(reader);
-            var xObject = pdf.GetPage(1)
-                .GetPdfObject()
-                .GetAsDictionary(PdfName.Resources)
-                ?.GetAsDictionary(PdfName.XObject)
-                ?.GetAsStream(new PdfName("Im1"));
-            xObject.Should().NotBeNull("because the logo should be embedded as an XObject in the PDF");
+            using var pdf = PdfFile.Open(outputPdfPath);
+            var images = new PdfExtractor(pdf).GetPage(0).Images;
+            images.Should().NotBeEmpty("because the logo should be embedded as an XObject in the PDF");
         }
         finally
         {
@@ -89,10 +81,7 @@ public sealed class AddLogoToPdfIntegrationTests
 
     private static void CreateSamplePdf(string filePath)
     {
-        using var writer = new PdfWriter(filePath);
-        using var pdf = new PdfDocument(writer);
-        var doc = new iText.Layout.Document(pdf);
-        doc.Add(new iText.Layout.Element.Paragraph("Sample PDF for logo test."));
+        Pdf.Compose(doc => doc.Flow(f => f.Text("Sample PDF for logo test."))).Save(filePath);
     }
 
     private static void CreateLogoImage(string filePath)

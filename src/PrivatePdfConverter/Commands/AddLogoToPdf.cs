@@ -1,8 +1,7 @@
-﻿using iText.IO.Image;
-using iText.Kernel.Pdf;
-using iText.Kernel.Pdf.Canvas;
-using iText.Layout;
-using iText.Layout.Element;
+﻿using Awazira.Pdf.Document;
+using Awazira.Pdf.Graphics;
+using Awazira.Pdf.Imaging;
+using ImageMagick;
 using PrivatePdfConverter.Services;
 using Serilog;
 
@@ -36,45 +35,60 @@ public static class AddLogoToPdf
         using var pdfDoc = OpenPdfAndPrepareExportFile(path, output, out var exportFullPath);
 
         var logo = LoadImage(logoPath);
-        SetScale(logo, scale);
-        SetOpacity(logo, opacity);
+        logo = SetScale(logo, scale);
+        logo = SetOpacity(logo, opacity);
 
-        var (x, y) = CalculatePosition(pdfDoc, position, logo);
+        var (x, y) = CalculatePosition(pdfDoc.Pages[0].MediaBox, position, logo.Width, logo.Height);
         AddLogoToPages(pdfDoc, logo, x, y);
 
+        pdfDoc.Save(exportFullPath);
         Log.Logger.Information("Created a new pdf at {ExportFullPath}", exportFullPath);
     }
 
-    private static void SetOpacity(Image logo, int? opacity)
+    /// <summary>
+    /// The logo to stamp. <see cref="Width"/> and <see cref="Height"/> are in points; one image pixel is one point.
+    /// Without an explicit scale the logo is fitted to each page, keeping its aspect ratio.
+    /// </summary>
+    internal sealed record Logo(PdfImageXObject Image, double Width, double Height, bool AutoScale, double? Opacity);
+
+    private static Logo SetOpacity(Logo logo, int? opacity)
     {
-        if (opacity.HasValue)
+        if (!opacity.HasValue)
         {
-            logo.SetOpacity(opacity.Value / 100f);
-            Log.Logger.Information("Opacity: {Opacity}%", opacity);
+            return logo;
         }
+
+        Log.Logger.Information("Opacity: {Opacity}%", opacity);
+        return logo with { Opacity = opacity.Value / 100d };
     }
 
-    private static void SetScale(Image logo, int? scaleInPercent)
+    private static Logo SetScale(Logo logo, int? scaleInPercent)
     {
-        if (scaleInPercent.HasValue)
+        if (!scaleInPercent.HasValue)
         {
-            var scaleFloat = scaleInPercent.Value / 100f;
-            logo.Scale(scaleFloat, scaleFloat);
-            Log.Logger.Information("Scale: {Scale}%. Scaled dimensions: {ScaledWidth} x {ScaledHeight}",
-                scaleInPercent, logo.GetImageScaledWidth(), logo.GetImageScaledHeight());
+            return logo with { AutoScale = true };
         }
-        else
-        {
-            logo.SetAutoScaleWidth(true);
-            logo.SetAutoScaleHeight(true);
-        }
+
+        var scale = scaleInPercent.Value / 100d;
+        var scaled = logo with { Width = logo.Width * scale, Height = logo.Height * scale };
+        Log.Logger.Information("Scale: {Scale}%. Scaled dimensions: {ScaledWidth} x {ScaledHeight}",
+            scaleInPercent, scaled.Width, scaled.Height);
+        return scaled;
     }
 
-    private static Image LoadImage(string logoPath)
+    private static Logo LoadImage(string logoPath)
     {
-        var logo = new Image(ImageDataFactory.Create(logoPath));
-        Log.Logger.Information("Read logo {Path}, image dimensions: {Width} x {Height}", logoPath, logo.GetImageWidth(), logo.GetImageHeight());
-        return logo;
+        var bytes = File.ReadAllBytes(logoPath);
+        if (PdfImages.DetectFormat(bytes) == ImageFormat.Unknown)
+        {
+            // Formats without a built-in codec (such as BMP) are converted to PNG first.
+            using var image = new MagickImage(bytes);
+            bytes = image.ToByteArray(MagickFormat.Png);
+        }
+
+        var xObject = PdfImages.Load(bytes);
+        Log.Logger.Information("Read logo {Path}, image dimensions: {Width} x {Height}", logoPath, xObject.Width, xObject.Height);
+        return new Logo(xObject, xObject.Width, xObject.Height, AutoScale: false, Opacity: null);
     }
 
     private static PdfDocument OpenPdfAndPrepareExportFile(string path, string? output, out string exportFullPath)
@@ -82,33 +96,32 @@ public static class AddLogoToPdf
         var outputFileName = output.PrepareOutputFileName(path);
         exportFullPath = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, outputFileName);
 
-        var pdf = new PdfDocument(new PdfReader(path), new PdfWriter(exportFullPath));
+        var pdf = PdfDocument.Open(path);
         Log.Logger.Information("Read a pdf {Path}", path);
 
         return pdf;
     }
 
-    internal static (float, float) CalculatePosition(PdfDocument pdfDoc, string position, Image logo)
+    internal static (double, double) CalculatePosition(PdfRectangle firstPage, string position, double logoWidth, double logoHeight)
     {
-        float x, y; // left, bottom
-        var (logoWidth, logoHeight) = (logo.GetImageScaledWidth(), logo.GetImageScaledHeight());
+        double x, y; // left, bottom
 
         switch (position.ToLowerInvariant())
         {
             case "top-left":
                 x = 0;
-                y = pdfDoc.GetFirstPage().GetPageSize().GetHeight() - logoHeight;
+                y = firstPage.Height - logoHeight;
                 break;
             case "top-right":
-                x = pdfDoc.GetFirstPage().GetPageSize().GetWidth() - logoWidth;
-                y = pdfDoc.GetFirstPage().GetPageSize().GetHeight() - logoHeight;
+                x = firstPage.Width - logoWidth;
+                y = firstPage.Height - logoHeight;
                 break;
             case "bottom-left":
                 x = 0;
                 y = 0;
                 break;
             case "bottom-right":
-                x = pdfDoc.GetFirstPage().GetPageSize().GetWidth() - logoWidth;
+                x = firstPage.Width - logoWidth;
                 y = 0;
                 break;
             default:
@@ -121,23 +134,34 @@ public static class AddLogoToPdf
         return (x, y);
     }
 
-    private static void AddLogoToPages(PdfDocument pdfDoc, Image logo, float x, float y)
+    private static void AddLogoToPages(PdfDocument pdfDoc, Logo logo, double x, double y)
     {
-        var numberOfPages = pdfDoc.GetNumberOfPages();
+        var numberOfPages = pdfDoc.Pages.Count;
         for (var pageNum = 1; pageNum <= numberOfPages; pageNum++)
         {
             Log.Logger.Information("Adding to page {PageNumber} of {NumberOfPages}", pageNum, numberOfPages);
 
-            logo.SetFixedPosition(pageNum, x, y);
+            var pdfPage = pdfDoc.Pages[pageNum - 1];
+            var (width, height) = (logo.Width, logo.Height);
+            if (logo.AutoScale)
+            {
+                var page = pdfPage.MediaBox;
+                var fit = Math.Min(page.Width / logo.Width, page.Height / logo.Height);
+                (width, height) = (logo.Width * fit, logo.Height * fit);
+            }
 
-            var pdfPage = pdfDoc.GetPage(pageNum);
-            var pdfCanvas = new PdfCanvas(
-                pdfPage.NewContentStreamBefore(),
-                pdfPage.GetResources(),
-                pdfDoc);
+            // Drawn below the existing page content, like a watermark.
+            pdfPage.Underlay(canvas =>
+            {
+                canvas.SaveState();
+                if (logo.Opacity.HasValue)
+                {
+                    canvas.SetOpacity(logo.Opacity.Value);
+                }
 
-            using var canvas = new Canvas(pdfCanvas, pdfPage.GetPageSize());
-            canvas.Add(logo);
+                canvas.DrawImage(logo.Image, x, y, width, height);
+                canvas.RestoreState();
+            });
         }
     }
 }

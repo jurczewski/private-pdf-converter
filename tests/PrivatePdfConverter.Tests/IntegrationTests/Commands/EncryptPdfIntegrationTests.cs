@@ -1,5 +1,6 @@
-﻿using System.Text;
-using iText.Kernel.Pdf;
+﻿using Awazira.Pdf;
+using Awazira.Pdf.Document;
+using Awazira.Pdf.Layout;
 
 namespace PrivatePdfConverter.Tests.IntegrationTests.Commands;
 
@@ -28,8 +29,7 @@ public sealed class EncryptPdfIntegrationTests
 
             var openWithCorrectPassword = () =>
             {
-                using var reader = new PdfReader(outputPdfPath, new ReaderProperties().SetPassword(Encoding.UTF8.GetBytes(password)));
-                using var pdf = new PdfDocument(reader);
+                using var pdf = PdfDocument.Open(outputPdfPath, new PdfOpenOptions { Password = password });
             };
             openWithCorrectPassword.Should().NotThrow();
         }
@@ -42,9 +42,6 @@ public sealed class EncryptPdfIntegrationTests
 
     private static void CreateSamplePdf(string filePath)
     {
-        using var writer = new PdfWriter(filePath);
-        using var pdf = new PdfDocument(writer);
-        var doc = new iText.Layout.Document(pdf);
-        doc.Add(new iText.Layout.Element.Paragraph("Sample PDF for encryption test."));
+        Pdf.Compose(doc => doc.Flow(f => f.Text("Sample PDF for encryption test."))).Save(filePath);
     }
 }

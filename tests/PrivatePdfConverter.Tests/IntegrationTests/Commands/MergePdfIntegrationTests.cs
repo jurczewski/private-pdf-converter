@@ -1,6 +1,6 @@
-﻿using iText.Kernel.Pdf;
-using iText.Layout;
-using iText.Layout.Element;
+﻿using Awazira.Pdf;
+using Awazira.Pdf.Document;
+using Awazira.Pdf.Layout;
 
 namespace PrivatePdfConverter.Tests.IntegrationTests.Commands;
 
@@ -18,9 +18,7 @@ public sealed class MergePdfIntegrationTests
         {
             foreach (var pdfName in new[] { "pdf1.pdf", "pdf2.pdf", "pdf3.pdf" })
             {
-                using var pdf = new PdfDocument(new PdfWriter(Path.Combine(inputDirPath, pdfName)));
-                using var layout = new Document(pdf);
-                layout.Add(new Paragraph(pdfName));
+                Pdf.Compose(doc => doc.Flow(f => f.Text(pdfName))).Save(Path.Combine(inputDirPath, pdfName));
             }
 
             var result = CliTestHelper.Run("merge", "--path", inputDirPath, "--output", outputName);
@@ -28,8 +26,8 @@ public sealed class MergePdfIntegrationTests
             result.ExitCode.Should().Be(0, $"stderr: {result.StandardError}\nstdout: {result.StandardOutput}");
             File.Exists(outputPdfPath).Should().BeTrue();
 
-            using var mergedPdf = new PdfDocument(new PdfReader(outputPdfPath));
-            mergedPdf.GetNumberOfPages().Should().Be(3);
+            using var mergedPdf = PdfDocument.Open(outputPdfPath);
+            mergedPdf.Pages.Count.Should().Be(3);
         }
         finally
         {
